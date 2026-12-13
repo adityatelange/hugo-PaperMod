@@ -1,7 +1,41 @@
+{{- /*
+  Search index. Fields come from params.search.fields (falls back to the
+  legacy params.fuseOpts.keys), default: title, tags, content.
+  Built-in fields: title, content, summary, description, permalink; any other
+  name is read from page front matter (e.g. tags, categories, author).
+  title and permalink are always included, as results need them.
+  params.search.contentLength limits indexed content (characters, 0 = full).
+*/ -}}
+{{- $fields := slice "title" "tags" "content" -}}
+{{- with site.Params.fuseOpts }}{{ with .keys }}{{ $fields = . }}{{ end }}{{ end -}}
+{{- $maxContent := 0 -}}
+{{- with site.Params.search }}
+    {{- with .fields }}{{ $fields = . }}{{ end -}}
+    {{- with .contentlength }}{{ $maxContent = int . }}{{ end -}}
+{{- end -}}
+
 {{- $index := slice -}}
 {{- range site.RegularPages -}}
     {{- if and (not .Params.searchHidden) (ne .Layout `archives`) (ne .Layout `search`) }}
-    {{- $index = $index | append (dict "title" .Title "content" .Plain "permalink" .Permalink "summary" .Summary) -}}
+    {{- $page := . -}}
+    {{- $entry := dict "title" .Title "permalink" .RelPermalink -}}
+    {{- range $fields -}}
+        {{- $f := lower . -}}
+        {{- if in (slice "title" "permalink") $f }}{{ continue }}{{ end -}}
+        {{- $v := "" -}}
+        {{- if eq $f "content" -}}
+            {{- $v = $page.Plain | htmlUnescape -}}
+            {{- if gt $maxContent 0 }}{{ $v = substr $v 0 $maxContent }}{{ end -}}
+        {{- else if eq $f "summary" -}}
+            {{- $v = $page.Summary | plainify | htmlUnescape -}}
+        {{- else if eq $f "description" -}}
+            {{- $v = $page.Description -}}
+        {{- else -}}
+            {{- $v = index $page.Params $f -}}
+        {{- end -}}
+        {{- with $v }}{{ $entry = merge $entry (dict $f .) }}{{ end -}}
+    {{- end -}}
+    {{- $index = $index | append $entry -}}
     {{- end }}
 {{- end -}}
 {{- $index | jsonify -}}
