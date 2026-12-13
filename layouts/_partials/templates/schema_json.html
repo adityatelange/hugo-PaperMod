@@ -74,7 +74,7 @@
     {{ range $i, $e := .Params.tags }}{{ if $i }}, {{ end }}{{ $e }}{{ end }}
     {{- end }}
   ],
-  "articleBody": {{ .Content | safeJS | htmlUnescape | plainify }},
+  "articleBody": {{ .Plain | htmlUnescape }},
   "wordCount" : "{{ .WordCount }}",
   "inLanguage": {{ .Language.Name | default "en-us" }},
   {{ if .Params.cover.image -}}
