@@ -4,23 +4,36 @@ const input = document.getElementById('searchInput');
 const list = document.getElementById('searchResults');
 const box = document.getElementById('searchbox');
 
-// `fuseOpts` keeps its name for backwards compatibility: only `keys`, `limit`
-// and `isCaseSensitive` apply, the remaining Fuse options are ignored.
-const opts = params.fuseOpts ?? {};
-const keys = opts.keys ?? ['title', 'permalink', 'summary', 'content'];
-const caseSensitive = opts.iscasesensitive ?? false;
-const limit = opts.limit;
+// Config lives in params.search; legacy params.fuseOpts `keys`, `limit` and
+// `isCaseSensitive` are still honoured, other Fuse options are ignored.
+// Keep the `fields` default in sync with layouts/index.json.
+const cfg = params.search ?? {};
+const legacy = params.fuseOpts ?? {};
+const keys = (cfg.fields ?? legacy.keys ?? ['title', 'tags', 'content']).map((k) => String(k).toLowerCase());
+const caseSensitive = cfg.casesensitive ?? legacy.iscasesensitive ?? false;
+const limit = cfg.limit ?? legacy.limit;
 
-const WEIGHTS = { title: 4, summary: 2 };
+// `summary` is no longer in the default index but is still weighted for
+// sites that override layouts/index.json or list it in `fuseOpts.keys`.
+const WEIGHTS = { title: 4, tags: 3, summary: 2 };
 const TITLE_PHRASE_BONUS = 10;
+// A content hit near the start of a post counts like a summary hit.
+const CONTENT_HEAD = 300;
+const CONTENT_HEAD_BONUS = 1;
 const weights = keys.map((k) => WEIGHTS[k] ?? 1);
 const titleIdx = keys.indexOf('title');
+const contentIdx = keys.indexOf('content');
 
 let docs = null;
 
-// Strip diacritics so "cafe" matches "café"; lowercase unless case-sensitive.
+// Strip diacritics so "cafe" matches "café", and straighten typographic quotes
+// so "we'll" matches "we’ll"; lowercase unless case-sensitive.
 const norm = (s) => {
-    const str = String(s ?? '').normalize('NFD').replace(/\p{M}/gu, '');
+    const str = String(s ?? '')
+        .normalize('NFD')
+        .replace(/\p{M}/gu, '')
+        .replace(/[‘’]/g, "'")
+        .replace(/[“”]/g, '"');
     return caseSensitive ? str : str.toLowerCase();
 };
 
@@ -36,7 +49,10 @@ const search = (query) => {
         const matched = terms.every((term) => {
             let hit = 0;
             for (let i = 0; i < fields.length; i++) {
-                if (fields[i].includes(term)) hit += weights[i];
+                const at = fields[i].indexOf(term);
+                if (at === -1) continue;
+                hit += weights[i];
+                if (i === contentIdx && at < CONTENT_HEAD) hit += CONTENT_HEAD_BONUS;
             }
             score += hit;
             return hit > 0;
