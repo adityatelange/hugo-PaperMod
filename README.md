@@ -44,7 +44,7 @@
 - **Three layout modes** -- [Regular](https://github.com/adityatelange/hugo-PaperMod/wiki/Features#regular-mode-default-mode), [Home-Info](https://github.com/adityatelange/hugo-PaperMod/wiki/Features#home-info-mode), and [Profile](https://github.com/adityatelange/hugo-PaperMod/wiki/Features#profile-mode).
 - **Light and dark themes** -- Automatic switching based on browser preference, plus a manual toggle.
 - **Multilingual support** -- Includes a built-in language selector.
-- **Search** -- Client-side search powered by Fuse.js.
+- **Search** -- Lightweight, dependency-free client-side search.
 - **SEO optimized** -- Open Graph, Twitter Cards, and Schema.org structured data out of the box.
 - **Cover images** -- Per-post cover images with responsive image support.
 - **Table of contents** -- Auto-generated from heading structure.

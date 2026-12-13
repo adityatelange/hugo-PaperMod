@@ -4,36 +4,55 @@ const resList = document.getElementById('searchResults');
 const sInput = document.getElementById('searchInput');
 const searchBox = document.getElementById('searchbox');
 
-let fuse;
+let docs;
 let currentElement = null;
 let firstResult = null;
 let lastResult = null;
 
-const defaultFuseOptions = {
-    distance: 100,
-    threshold: 0.4,
-    ignoreLocation: true,
-    keys: ['title', 'permalink', 'summary', 'content']
+// `fuseOpts` is kept as the config name for backwards compatibility; only
+// `keys`, `limit` and `isCaseSensitive` apply, other Fuse options are ignored.
+const opts = params.fuseOpts ?? {};
+const keys = opts.keys ?? ['title', 'permalink', 'summary', 'content'];
+const caseSensitive = opts.iscasesensitive ?? false;
+const limit = opts.limit;
+const weights = { title: 4, summary: 2 };
+
+// Strip diacritics so "cafe" matches "café"; lowercase unless case-sensitive.
+const norm = (s) => {
+    const str = String(s ?? '').normalize('NFD').replace(/\p{M}/gu, '');
+    return caseSensitive ? str : str.toLowerCase();
 };
 
-const buildFuseOptions = () => {
-    if (!params.fuseOpts) {
-        return defaultFuseOptions;
+// Every query term must occur in some field; title/summary hits rank higher.
+const search = (query) => {
+    const q = norm(query);
+    const terms = q.split(/\s+/).filter(Boolean);
+    const titleIdx = keys.indexOf('title');
+    const results = [];
+
+    for (const doc of docs) {
+        let score = 0;
+        const allFound = terms.every((term) => {
+            let hit = 0;
+            doc.fields.forEach((field, i) => {
+                if (field.includes(term)) {
+                    hit += weights[keys[i]] ?? 1;
+                }
+            });
+            score += hit;
+            return hit > 0;
+        });
+
+        if (allFound) {
+            if (titleIdx !== -1 && doc.fields[titleIdx].includes(q)) {
+                score += 10;
+            }
+            results.push({ item: doc.item, score });
+        }
     }
 
-    return {
-        isCaseSensitive: params.fuseOpts.iscasesensitive ?? false,
-        includeScore: params.fuseOpts.includescore ?? false,
-        includeMatches: params.fuseOpts.includematches ?? false,
-        minMatchCharLength: params.fuseOpts.minmatchcharlength ?? 1,
-        shouldSort: params.fuseOpts.shouldsort ?? true,
-        findAllMatches: params.fuseOpts.findallmatches ?? false,
-        keys: params.fuseOpts.keys ?? defaultFuseOptions.keys,
-        location: params.fuseOpts.location ?? 0,
-        threshold: params.fuseOpts.threshold ?? defaultFuseOptions.threshold,
-        distance: params.fuseOpts.distance ?? defaultFuseOptions.distance,
-        ignoreLocation: params.fuseOpts.ignorelocation ?? defaultFuseOptions.ignoreLocation
-    };
+    results.sort((a, b) => b.score - a.score);
+    return limit ? results.slice(0, limit) : results;
 };
 
 const debounce = (fn, delay) => {
@@ -108,7 +127,7 @@ const renderResults = (results) => {
 };
 
 const performSearch = () => {
-    if (!fuse) {
+    if (!docs) {
         return;
     }
 
@@ -118,9 +137,7 @@ const performSearch = () => {
         return;
     }
 
-    const searchOptions = params.fuseOpts?.limit ? { limit: params.fuseOpts.limit } : undefined;
-    const results = searchOptions ? fuse.search(query, searchOptions) : fuse.search(query);
-    renderResults(results);
+    renderResults(search(query));
 };
 
 const initSearch = async () => {
@@ -138,8 +155,8 @@ const initSearch = async () => {
         }
 
         const data = await response.json();
-        if (data) {
-            fuse = new Fuse(data, buildFuseOptions());
+        if (Array.isArray(data)) {
+            docs = data.map((item) => ({ item, fields: keys.map((k) => norm(item[k])) }));
         }
     } catch (error) {
         console.error(error);
