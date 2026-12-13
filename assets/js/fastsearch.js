@@ -11,7 +11,9 @@ const cfg = params.search ?? {};
 const legacy = params.fuseOpts ?? {};
 const keys = (cfg.fields ?? legacy.keys ?? ['title', 'tags', 'content']).map((k) => String(k).toLowerCase());
 const caseSensitive = cfg.casesensitive ?? legacy.iscasesensitive ?? false;
-const limit = cfg.limit ?? legacy.limit;
+// Max results rendered; nobody scrolls past the first screenful. 0 = all.
+const limit = cfg.limit ?? legacy.limit ?? 20;
+const fuzzy = cfg.fuzzy ?? true;
 
 // `summary` is no longer in the default index but is still weighted for
 // sites that override layouts/index.json or list it in `fuseOpts.keys`.
@@ -23,37 +25,90 @@ const CONTENT_HEAD_BONUS = 1;
 const weights = keys.map((k) => WEIGHTS[k] ?? 1);
 const titleIdx = keys.indexOf('title');
 const contentIdx = keys.indexOf('content');
+// Fields whose words are candidates for typo-tolerant matching.
+const fuzzyIdx = [titleIdx, keys.indexOf('tags')].filter((i) => i !== -1);
 
 let docs = null;
 
 // Strip diacritics so "cafe" matches "café", and straighten typographic quotes
-// so "we'll" matches "we’ll"; lowercase unless case-sensitive.
+// so "we'll" matches "we\u2019ll"; lowercase unless case-sensitive.
 const norm = (s) => {
     const str = String(s ?? '')
         .normalize('NFD')
         .replace(/\p{M}/gu, '')
-        .replace(/[‘’]/g, "'")
-        .replace(/[“”]/g, '"');
+        .replace(/[\u2018\u2019]/g, "'")
+        .replace(/[\u201C\u201D]/g, '"');
     return caseSensitive ? str : str.toLowerCase();
 };
 
+const toWords = (s) => s.split(/[^\p{L}\p{N}]+/u).filter((w) => w.length >= 3);
+
+// Score of an exact (substring) hit for `term` across a doc's fields; 0 = no hit.
+const exactHit = (fields, term) => {
+    let hit = 0;
+    for (let i = 0; i < fields.length; i++) {
+        const at = fields[i].indexOf(term);
+        if (at === -1) continue;
+        hit += weights[i];
+        if (i === contentIdx && at < CONTENT_HEAD) hit += CONTENT_HEAD_BONUS;
+    }
+    return hit;
+};
+
+// Typos tolerated in a term: none for short terms, which would match too much.
+const maxTypos = (len) => (len < 4 ? 0 : len < 8 ? 1 : 2);
+
+// Edit distance counting insertions, deletions, substitutions and swaps of
+// adjacent letters (optimal string alignment); stops early once above `max`.
+const typos = (a, b, max) => {
+    if (Math.abs(a.length - b.length) > max) return max + 1;
+    let prev2 = [];
+    let prev = Array.from({ length: b.length + 1 }, (_, j) => j);
+    for (let i = 1; i <= a.length; i++) {
+        const cur = [i];
+        let rowMin = i;
+        for (let j = 1; j <= b.length; j++) {
+            let d = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+            if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) d = Math.min(d, prev2[j - 2] + 1);
+            cur[j] = d;
+            rowMin = Math.min(rowMin, d);
+        }
+        if (rowMin > max) return max + 1;
+        prev2 = prev;
+        prev = cur;
+    }
+    return prev[b.length];
+};
+
+// Score of the closest word within the typo budget, per title/tag field and
+// weighted like exact hits; 0 = no word close enough.
+const fuzzyHit = (words, term) => {
+    const max = maxTypos(term.length);
+    if (!max) return 0;
+    let hit = 0;
+    for (const { list, weight } of words) {
+        let best = max + 1;
+        for (const w of list) {
+            best = Math.min(best, typos(term, w, best - 1));
+            if (best === 1) break;
+        }
+        if (best <= max) hit += weight * (max + 1 - best);
+    }
+    return hit;
+};
+
 // Every term must occur in some field; hits in heavier fields rank higher,
-// and the whole query appearing in the title ranks highest.
+// and the whole query appearing in the title ranks highest. Only when that
+// finds nothing, retry letting terms match title/tag words with typos.
 const search = (query) => {
     const q = norm(query);
     const terms = q.split(/\s+/).filter(Boolean);
-    const results = [];
+    let results = [];
 
     for (const { item, fields } of docs) {
         let score = 0;
         const matched = terms.every((term) => {
-            let hit = 0;
-            for (let i = 0; i < fields.length; i++) {
-                const at = fields[i].indexOf(term);
-                if (at === -1) continue;
-                hit += weights[i];
-                if (i === contentIdx && at < CONTENT_HEAD) hit += CONTENT_HEAD_BONUS;
-            }
+            const hit = exactHit(fields, term);
             score += hit;
             return hit > 0;
         });
@@ -61,6 +116,18 @@ const search = (query) => {
 
         if (titleIdx !== -1 && fields[titleIdx].includes(q)) score += TITLE_PHRASE_BONUS;
         results.push({ item, score });
+    }
+
+    if (!results.length && fuzzy && terms.some((t) => maxTypos(t.length) > 0)) {
+        for (const { item, fields, words } of docs) {
+            let score = 0;
+            const matched = terms.every((term) => {
+                const hit = exactHit(fields, term) || fuzzyHit(words, term);
+                score += hit;
+                return hit > 0;
+            });
+            if (matched) results.push({ item, score });
+        }
     }
 
     // Array#sort is stable, so ties keep the site's page order.
@@ -126,7 +193,11 @@ const loadIndex = async () => {
         const data = await response.json();
         if (!Array.isArray(data)) return;
 
-        docs = data.map((item) => ({ item, fields: keys.map((k) => norm(item[k])) }));
+        docs = data.map((item) => {
+            const fields = keys.map((k) => norm(item[k]));
+            const words = fuzzy ? fuzzyIdx.map((i) => ({ list: [...new Set(toWords(fields[i]))], weight: weights[i] })) : [];
+            return { item, fields, words };
+        });
         update(); // pick up anything typed while the index was loading
     } catch (error) {
         console.error(error);
