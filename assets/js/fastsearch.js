@@ -146,7 +146,8 @@ const initSearch = async () => {
     }
 };
 
-window.addEventListener('load', initSearch);
+// script is deferred, so the DOM is ready; no need to wait for window load
+initSearch();
 
 sInput?.addEventListener('input', debounce(performSearch, 150));
 
