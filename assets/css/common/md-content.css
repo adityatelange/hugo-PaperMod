@@ -159,6 +159,10 @@
     margin: 1rem 0;
 }
 
+.md-content img[width][height] {
+    height: auto;
+}
+
 .md-content img[src*="#center"] {
     margin: 1rem auto;
 }

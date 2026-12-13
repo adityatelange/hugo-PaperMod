@@ -1,5 +1,6 @@
 {{- $u := urls.Parse .Destination -}}
 {{- $src := $u.String -}}
+{{- $defaults := dict "decoding" "async" -}}
 {{- if not $u.IsAbs -}}
   {{- $path := strings.TrimPrefix "./" $u.Path }}
   {{- with or (.PageInner.Resources.Get $path) (resources.Get $path) -}}
@@ -10,9 +11,14 @@
     {{- with $u.Fragment -}}
       {{- $src = printf "%s#%s" $src . -}}
     {{- end -}}
+    {{- /* intrinsic size reserves space and avoids layout shift, unless the author sized the image */ -}}
+    {{- $processableFormats := (slice "jpg" "jpeg" "png" "tif" "bmp" "gif" "webp") -}}
+    {{- if and (in $processableFormats .MediaType.SubType) (not (or $.Attributes.width $.Attributes.height)) -}}
+      {{- $defaults = merge $defaults (dict "width" (string .Width) "height" (string .Height)) -}}
+    {{- end -}}
   {{- end -}}
 {{- end -}}
-{{- $attributes := merge .Attributes (dict "alt" .Text "src" $src "title" (.Title | transform.HTMLEscape) "loading" "lazy") -}}
+{{- $attributes := merge $defaults (merge .Attributes (dict "alt" .Text "src" $src "title" (.Title | transform.HTMLEscape) "loading" "lazy")) -}}
 <img
   {{- range $k, $v := $attributes -}}
     {{- if $v -}}
