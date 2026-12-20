@@ -62,9 +62,13 @@
 
     document.querySelectorAll('a[href^="#"]').forEach(anchor => {
         anchor.addEventListener("click", function (e) {
-            e.preventDefault();
             var id = this.getAttribute("href").substr(1);
             const target = document.querySelector(`[id='${decodeURIComponent(id)}']`);
+            // Leave links whose target doesn't exist (e.g. href="#") to the browser
+            if (!target) {
+                return;
+            }
+            e.preventDefault();
             if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
                 target.scrollIntoView({
                     behavior: "smooth"
