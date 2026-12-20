@@ -116,3 +116,8 @@ img {
     display: block;
     max-width: 100%;
 }
+
+/* keep aspect ratio when max-width shrinks a sized image; profile image size is set by config, not the file */
+img[width][height]:not(.profile img) {
+    height: auto;
+}
