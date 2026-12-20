@@ -232,7 +232,9 @@ if (input && list) {
     input.disabled = false;
     input.focus();
 
-    input.addEventListener('input', debounce(update, 150));
+    // A search takes ~20 ms even on a slow phone with 500 posts, so a short
+    // debounce is enough to skip intermediate keystrokes of fast typing.
+    input.addEventListener('input', debounce(update, 50));
     input.addEventListener('search', () => {
         if (!input.value) reset();
     });
